@@ -35,17 +35,20 @@ namespace DayClock
                     var controller = new DesktopJournal(window, store, store.Load());
                     app.SessionEnding += delegate { controller.EndSession(); };
 
-                    var listener = ThreadPool.RegisterWaitForSingleObject(activate, delegate
+                    using (var tray = new TrayIcon(window.Dispatcher, controller.ShowWindow, controller.Quit))
                     {
-                        window.Dispatcher.BeginInvoke(new Action(controller.ShowWindow));
-                    }, null, Timeout.Infinite, false);
-                    try
-                    {
-                        return app.Run(window);
-                    }
-                    finally
-                    {
-                        listener.Unregister(null);
+                        var listener = ThreadPool.RegisterWaitForSingleObject(activate, delegate
+                        {
+                            window.Dispatcher.BeginInvoke(new Action(controller.ShowWindow));
+                        }, null, Timeout.Infinite, false);
+                        try
+                        {
+                            return app.Run(window);
+                        }
+                        finally
+                        {
+                            listener.Unregister(null);
+                        }
                     }
                 }
                 catch (Exception error)

@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param()
+param([string] $OutputDirectory = (Join-Path $PSScriptRoot 'build'))
 
 $ErrorActionPreference = 'Stop'
 
@@ -13,7 +13,7 @@ if (-not (Test-Path -LiteralPath $framework -PathType Container)) {
 }
 
 $desktop = Join-Path $PSScriptRoot 'Desktop'
-$outputDirectory = Join-Path $PSScriptRoot 'build'
+$outputDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 $executable = Join-Path $outputDirectory 'DayClock.exe'
 $layout = Join-Path $desktop 'MainWindow.xaml'
 $icon = Join-Path $desktop 'DayClock.ico'
@@ -23,6 +23,8 @@ $assemblies = @(
     'mscorlib.dll'
     'System.dll'
     'System.Core.dll'
+    'System.Drawing.dll'
+    'System.Windows.Forms.dll'
     'System.Xml.dll'
     'System.Xaml.dll'
     'System.Web.Extensions.dll'

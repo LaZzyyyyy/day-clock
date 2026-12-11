@@ -205,10 +205,13 @@ namespace DayClock
         private const string InvalidState = "无法读取日刻记录。请选择有效的日刻 JSON 文件。";
         private static readonly Encoding Utf8 = new UTF8Encoding(false, true);
         private readonly string path;
+        private readonly string backupPath;
 
         public JournalStore(string path)
         {
             this.path = Path.GetFullPath(path);
+            backupPath = Path.Combine(Path.GetDirectoryName(this.path),
+                Path.GetFileNameWithoutExtension(this.path) + ".backup" + Path.GetExtension(this.path));
         }
 
         public static string DefaultPath
@@ -218,14 +221,21 @@ namespace DayClock
 
         public JournalState Load()
         {
-            try { return ReadFile(path); }
-            catch (FileNotFoundException) { return Journal.Create(); }
+            try { return ReadPrimary(); }
+            catch (FileNotFoundException error)
+            {
+                if (File.Exists(backupPath)) throw PrimaryError("找不到当前记录。", error);
+                return Journal.Create();
+            }
             catch (DirectoryNotFoundException) { return Journal.Create(); }
         }
 
         public static JournalState ReadFile(string path)
         {
-            return Deserialize(File.ReadAllText(path, Utf8));
+            string json;
+            try { json = File.ReadAllText(path, Utf8); }
+            catch (DecoderFallbackException error) { throw new InvalidDataException(InvalidState, error); }
+            return Deserialize(json);
         }
 
         public static JournalState Deserialize(string json)
@@ -246,19 +256,61 @@ namespace DayClock
 
         public void Save(JournalState state)
         {
-            string directory = Path.GetDirectoryName(path);
+            bool replacing = File.Exists(path);
+            if (replacing) ReadPrimary();
+            else if (File.Exists(backupPath)) throw PrimaryError("找不到当前记录。");
+
+            WriteAtomically(path, Encode(state), replacing, backupPath);
+        }
+
+        public void Export(string destination, JournalState state)
+        {
+            string fullPath = Path.GetFullPath(destination);
+            if (string.Equals(fullPath, path, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(fullPath, backupPath, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ArgumentException("请选择其他保存位置，避免覆盖当前记录或备份。");
+            }
+
+            WriteAtomically(fullPath, Encode(state), File.Exists(fullPath), null);
+        }
+
+        private JournalState ReadPrimary()
+        {
+            try { return ReadFile(path); }
+            catch (InvalidDataException error) { throw PrimaryError("无法读取当前记录。", error); }
+        }
+
+        private InvalidDataException PrimaryError(string message, Exception inner = null)
+        {
+            message += "\n当前记录：" + path;
+            if (File.Exists(backupPath))
+            {
+                message += "\n请保留现有文件，确认备份后将它复制为当前记录。\n备份：" + backupPath;
+            }
+            return new InvalidDataException(message, inner);
+        }
+
+        private static byte[] Encode(JournalState state)
+        {
+            if (!IsValid(state)) throw new InvalidDataException(InvalidState);
+            return Utf8.GetBytes(Serializer().Serialize(state));
+        }
+
+        private static void WriteAtomically(string destination, byte[] bytes, bool replacing, string backup)
+        {
+            string directory = Path.GetDirectoryName(destination);
             Directory.CreateDirectory(directory);
             string temporaryPath = Path.Combine(directory, Path.GetRandomFileName());
             try
             {
-                byte[] bytes = Utf8.GetBytes(Serializer().Serialize(state));
                 using (var stream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
                     stream.Write(bytes, 0, bytes.Length);
                     stream.Flush(true);
                 }
-                if (File.Exists(path)) File.Replace(temporaryPath, path, null);
-                else File.Move(temporaryPath, path);
+                if (replacing) File.Replace(temporaryPath, destination, backup);
+                else File.Move(temporaryPath, destination);
             }
             finally
             {

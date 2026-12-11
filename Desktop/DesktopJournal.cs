@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
-using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -107,11 +106,14 @@ namespace DayClock
         private void AttachOptionsMenu()
         {
             var button = Control<Button>("OptionsButton");
-            var import = new MenuItem { Header = "导入旧记录…" };
+            var export = new MenuItem { Header = "导出存档…" };
+            export.Click += delegate { ExportJournal(); };
+            var import = new MenuItem { Header = "导入存档…" };
             import.Click += delegate { ImportJournal(); };
             var quit = new MenuItem { Header = "退出日刻" };
             quit.Click += delegate { Quit(); };
             var menu = new ContextMenu { PlacementTarget = button, Placement = PlacementMode.Bottom };
+            menu.Items.Add(export);
             menu.Items.Add(import);
             menu.Items.Add(new Separator());
             menu.Items.Add(quit);
@@ -127,6 +129,28 @@ namespace DayClock
         private bool IsEmptyJournal()
         {
             return state.active == null && state.entries.Count == 0 && state.notes.Count == 0 && !notesDirty;
+        }
+
+        private void ExportJournal()
+        {
+            var picker = new SaveFileDialog
+            {
+                Title = "导出日刻存档",
+                Filter = "日刻存档 (*.json)|*.json",
+                DefaultExt = ".json",
+                FileName = "日刻存档-" + DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+            };
+            if (picker.ShowDialog(window) != true) return;
+
+            try
+            {
+                var snapshot = notesDirty ? Journal.SetNote(state, selectedDay, notes.Text) : state;
+                store.Export(picker.FileName, snapshot);
+            }
+            catch (Exception error)
+            {
+                MessageBox.Show(window, "无法导出存档。\n\n" + error.Message, "导出存档", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         }
 
         private void ImportJournal()
@@ -354,15 +378,26 @@ namespace DayClock
         private void OnClosing(object sender, CancelEventArgs args)
         {
             if (exiting) return;
-            SaveNote();
             args.Cancel = true;
-            window.WindowState = WindowState.Minimized;
+            SaveNote();
+            window.Dispatcher.BeginInvoke(new Action(HideToTray));
         }
 
-        private void Quit()
+        private void HideToTray()
         {
-            if (!SaveNote() && MessageBox.Show(window, "退出后，未保存的记事将丢失。仍要退出吗？", "退出日刻",
-                MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            if (exiting) return;
+            window.Hide();
+            window.ShowInTaskbar = false;
+        }
+
+        public void Quit()
+        {
+            if (!SaveNote())
+            {
+                ShowWindow();
+                if (MessageBox.Show(window, "退出后，未保存的记事将丢失。仍要退出吗？", "退出日刻",
+                    MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            }
             exiting = true;
             window.Close();
         }
@@ -376,7 +411,9 @@ namespace DayClock
         public void ShowWindow()
         {
             if (exiting) return;
-            if (window.WindowState == WindowState.Minimized) window.WindowState = restoredState;
+            window.ShowInTaskbar = true;
+            if (!window.IsVisible || window.WindowState == WindowState.Minimized) window.WindowState = restoredState;
+            if (!window.IsVisible) window.Show();
             window.Activate();
         }
 
