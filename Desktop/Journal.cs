@@ -1,0 +1,312 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Web.Script.Serialization;
+
+namespace DayClock
+{
+    public sealed class JournalEntry
+    {
+        public JournalEntry()
+        {
+            start = long.MinValue;
+        }
+
+        public int id { get; set; }
+        public string title { get; set; }
+        public long start { get; set; }
+        public long? end { get; set; }
+    }
+
+    public sealed class JournalState
+    {
+        public List<JournalEntry> entries { get; set; }
+        public JournalEntry active { get; set; }
+        public long? pendingStart { get; set; }
+        public Dictionary<string, string> notes { get; set; }
+    }
+
+    internal sealed class JournalRow
+    {
+        public string Title { get; set; }
+        public long Start { get; set; }
+        public long End { get; set; }
+        public bool Active { get; set; }
+        public long Duration { get { return End - Start; } }
+        public bool ContinuesFromPreviousDay { get; set; }
+        public bool ContinuesIntoNextDay { get; set; }
+    }
+
+    internal static class Journal
+    {
+        private static readonly long Earliest = DateTimeOffset.MinValue.ToUnixTimeMilliseconds();
+        private static readonly long Latest = DateTimeOffset.MaxValue.ToUnixTimeMilliseconds();
+
+        public static JournalState Create()
+        {
+            return new JournalState
+            {
+                entries = new List<JournalEntry>(),
+                notes = new Dictionary<string, string>(),
+            };
+        }
+
+        public static long Now()
+        {
+            return DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        }
+
+        public static DateTime ToLocal(long timestamp)
+        {
+            return DateTimeOffset.FromUnixTimeMilliseconds(timestamp).LocalDateTime;
+        }
+
+        public static long FromLocal(DateTime date)
+        {
+            DateTime local = DateTime.SpecifyKind(date, DateTimeKind.Unspecified);
+            TimeZoneInfo zone = TimeZoneInfo.Local;
+            if (zone.IsInvalidTime(local))
+            {
+                throw new ArgumentException("这个本地时间不存在，请选择另一个时间。");
+            }
+
+            TimeSpan offset = zone.GetUtcOffset(local);
+            if (zone.IsAmbiguousTime(local))
+            {
+                TimeSpan[] offsets = zone.GetAmbiguousTimeOffsets(local);
+                offset = offsets[0] > offsets[1] ? offsets[0] : offsets[1];
+            }
+            return new DateTimeOffset(local, offset).ToUnixTimeMilliseconds();
+        }
+
+        public static JournalState Start(JournalState state, string title, long now, long? firstStart = null)
+        {
+            if (state.active != null)
+            {
+                throw new InvalidOperationException("请先结束正在记录的事项。");
+            }
+            if (string.IsNullOrWhiteSpace(title))
+            {
+                throw new ArgumentException("请输入事项名称。");
+            }
+
+            long start = state.pendingStart ?? firstStart ?? now;
+            if (!IsTimestamp(start) || (state.pendingStart == null && start > now))
+            {
+                throw new ArgumentException("请输入有效的开始时间，且不能晚于当前时间。");
+            }
+
+            return new JournalState
+            {
+                entries = state.entries,
+                active = new JournalEntry { id = state.entries.Count + 1, title = title.Trim(), start = start },
+                notes = state.notes,
+            };
+        }
+
+        public static JournalState Stop(JournalState state, long now)
+        {
+            if (state.active == null)
+            {
+                throw new InvalidOperationException("当前没有正在记录的事项。");
+            }
+
+            long end = Math.Max(state.active.start, now);
+            var entries = new List<JournalEntry>(state.entries)
+            {
+                new JournalEntry { id = state.active.id, title = state.active.title, start = state.active.start, end = end },
+            };
+            return new JournalState { entries = entries, notes = state.notes, pendingStart = end };
+        }
+
+        public static List<JournalRow> Timeline(JournalState state, DateTime localDate, long now)
+        {
+            long dayStart = StartOfDay(localDate.Date);
+            long dayEnd = StartOfDay(localDate.Date.AddDays(1));
+            var rows = new List<JournalRow>();
+            foreach (JournalEntry entry in state.entries)
+            {
+                JournalRow row = Clip(entry, dayStart, dayEnd, now);
+                if (row != null) rows.Add(row);
+            }
+            if (state.active != null)
+            {
+                JournalRow row = Clip(state.active, dayStart, dayEnd, now);
+                if (row != null) rows.Add(row);
+            }
+            return rows;
+        }
+
+        public static string Note(JournalState state, DateTime localDate)
+        {
+            string note;
+            return state.notes.TryGetValue(DateKey(localDate), out note) ? note : string.Empty;
+        }
+
+        public static JournalState SetNote(JournalState state, DateTime localDate, string text)
+        {
+            var notes = new Dictionary<string, string>(state.notes);
+            string date = DateKey(localDate);
+            if (string.IsNullOrEmpty(text)) notes.Remove(date);
+            else notes[date] = text;
+
+            return new JournalState
+            {
+                entries = state.entries,
+                active = state.active,
+                pendingStart = state.pendingStart,
+                notes = notes,
+            };
+        }
+
+        public static bool IsTimestamp(long timestamp)
+        {
+            return timestamp >= Earliest && timestamp <= Latest;
+        }
+
+        private static long StartOfDay(DateTime date)
+        {
+            DateTime local = DateTime.SpecifyKind(date, DateTimeKind.Unspecified);
+            while (TimeZoneInfo.Local.IsInvalidTime(local))
+            {
+                local = local.AddMinutes(1);
+            }
+            return FromLocal(local);
+        }
+
+        private static string DateKey(DateTime date)
+        {
+            return date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        }
+
+        private static JournalRow Clip(JournalEntry entry, long dayStart, long dayEnd, long now)
+        {
+            bool ongoing = !entry.end.HasValue;
+            long actualEnd = entry.end ?? Math.Max(entry.start, now);
+            if (entry.start >= dayEnd || actualEnd < dayStart) return null;
+            if (!ongoing && actualEnd == dayStart && entry.start < dayStart) return null;
+
+            return new JournalRow
+            {
+                Title = entry.title,
+                Start = Math.Max(entry.start, dayStart),
+                End = Math.Min(actualEnd, dayEnd),
+                Active = ongoing && actualEnd < dayEnd,
+                ContinuesFromPreviousDay = entry.start < dayStart,
+                ContinuesIntoNextDay = actualEnd >= dayEnd,
+            };
+        }
+    }
+
+    internal sealed class JournalStore
+    {
+        private const string InvalidState = "无法读取日刻记录。请选择有效的日刻 JSON 文件。";
+        private static readonly Encoding Utf8 = new UTF8Encoding(false, true);
+        private readonly string path;
+
+        public JournalStore(string path)
+        {
+            this.path = Path.GetFullPath(path);
+        }
+
+        public static string DefaultPath
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DayClock", "journal.json"); }
+        }
+
+        public JournalState Load()
+        {
+            try { return ReadFile(path); }
+            catch (FileNotFoundException) { return Journal.Create(); }
+            catch (DirectoryNotFoundException) { return Journal.Create(); }
+        }
+
+        public static JournalState ReadFile(string path)
+        {
+            return Deserialize(File.ReadAllText(path, Utf8));
+        }
+
+        public static JournalState Deserialize(string json)
+        {
+            JournalState state;
+            try
+            {
+                state = Serializer().Deserialize<JournalState>(json);
+            }
+            catch (ArgumentException error) { throw new InvalidDataException(InvalidState, error); }
+            catch (InvalidOperationException error) { throw new InvalidDataException(InvalidState, error); }
+            catch (FormatException error) { throw new InvalidDataException(InvalidState, error); }
+            catch (OverflowException error) { throw new InvalidDataException(InvalidState, error); }
+
+            if (!IsValid(state)) throw new InvalidDataException(InvalidState);
+            return state;
+        }
+
+        public void Save(JournalState state)
+        {
+            string directory = Path.GetDirectoryName(path);
+            Directory.CreateDirectory(directory);
+            string temporaryPath = Path.Combine(directory, Path.GetRandomFileName());
+            try
+            {
+                byte[] bytes = Utf8.GetBytes(Serializer().Serialize(state));
+                using (var stream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    stream.Write(bytes, 0, bytes.Length);
+                    stream.Flush(true);
+                }
+                if (File.Exists(path)) File.Replace(temporaryPath, path, null);
+                else File.Move(temporaryPath, path);
+            }
+            finally
+            {
+                if (File.Exists(temporaryPath)) File.Delete(temporaryPath);
+            }
+        }
+
+        private static JavaScriptSerializer Serializer()
+        {
+            return new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+        }
+
+        private static bool IsValid(JournalState state)
+        {
+            if (state == null || state.entries == null || state.notes == null) return false;
+
+            long lastEnd = long.MinValue;
+            for (int i = 0; i < state.entries.Count; i++)
+            {
+                JournalEntry entry = state.entries[i];
+                if (!IsValidEntry(entry, i + 1, lastEnd) || !entry.end.HasValue || !Journal.IsTimestamp(entry.end.Value) || entry.end < entry.start)
+                {
+                    return false;
+                }
+                lastEnd = entry.end.Value;
+            }
+            if (state.active != null && (!IsValidEntry(state.active, state.entries.Count + 1, lastEnd) || state.active.end.HasValue || state.pendingStart.HasValue))
+            {
+                return false;
+            }
+            if (state.pendingStart.HasValue && (!Journal.IsTimestamp(state.pendingStart.Value) || state.pendingStart.Value < lastEnd))
+            {
+                return false;
+            }
+            foreach (var note in state.notes)
+            {
+                DateTime date;
+                if (note.Value == null || !DateTime.TryParseExact(note.Key, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out date))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static bool IsValidEntry(JournalEntry entry, int id, long since)
+        {
+            return entry != null && entry.id == id && !string.IsNullOrWhiteSpace(entry.title) && Journal.IsTimestamp(entry.start) && entry.start >= since;
+        }
+    }
+}
