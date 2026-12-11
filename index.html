@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f7fa">
+  <title>日刻 · 时钟与记事</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="journal.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="./index.html">
+        <span class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 7.5v4.75l3 1.75"/></svg>
+        </span>
+        <span class="brand-text">日刻</span>
+      </a>
+      <time class="header-date" id="header-date"></time>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div class="page-intro">
+      <h1>每日时间日志</h1>
+      <p>记录一天里做过的事，以及当时想留下的话。</p>
+    </div>
+
+    <div class="dashboard">
+      <section class="clock-card" aria-labelledby="clock-heading">
+        <div class="clock-info">
+          <h2 class="section-kicker" id="clock-heading">当前时间</h2>
+          <div class="clock-time" id="clock-time">
+            <span id="clock-hm">--:--</span><span id="clock-seconds" class="clock-seconds">:--</span>
+          </div>
+          <time id="clock-date" class="clock-date"></time>
+        </div>
+        <div class="clock-dial" aria-hidden="true">
+          <div class="dial-ring"></div>
+          <div class="dial-ring dial-ring-inner"></div>
+          <div id="dial-marks"></div>
+          <span class="dial-number dial-top">00</span>
+          <span class="dial-number dial-right">06</span>
+          <span class="dial-number dial-bottom">12</span>
+          <span class="dial-number dial-left">18</span>
+          <div class="dial-hand" id="clock-hand"></div>
+          <div class="dial-center"></div>
+        </div>
+      </section>
+
+      <section class="panel activity-card" aria-labelledby="activity-heading">
+        <div class="panel-heading">
+          <span class="panel-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="7.5"/><path d="M10 2.5h4m4 4 1.5-1.5M12 9v4l2 1"/></svg>
+          </span>
+          <h2 id="activity-heading">当前事项</h2>
+          <span class="activity-state" id="activity-state" role="status"><span class="state-dot" aria-hidden="true"></span><span id="activity-status"></span></span>
+        </div>
+        <div class="activity-body">
+          <h3 id="activity-title"></h3>
+          <div id="activity-duration" class="activity-duration" hidden></div>
+          <p id="activity-detail" class="activity-detail" hidden></p>
+          <form id="activity-form">
+            <div class="activity-input" id="activity-input">
+              <label for="activity-name">事项名称</label>
+              <input type="text" id="activity-name" name="activity-name" placeholder="例如：睡觉、早餐、专注工作" autocomplete="off" maxlength="80" required>
+            </div>
+            <button class="primary-button" id="activity-submit" type="submit">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path id="action-icon" d="M8 5v14l11-7z" fill="currentColor"/></svg>
+              <span id="action-label">开始事项</span>
+            </button>
+            <details id="initial-time" class="initial-time">
+              <summary>补记较早的开始时间</summary>
+              <label for="activity-start">实际开始时间</label>
+              <input type="datetime-local" id="activity-start" name="activity-start" aria-describedby="initial-time-help">
+              <p id="initial-time-help">首次使用时，可以补填昨晚入睡的时间。</p>
+            </details>
+            <p class="field-hint" id="activity-hint" hidden></p>
+            <p class="form-message" id="activity-error" role="alert" hidden></p>
+          </form>
+        </div>
+      </section>
+    </div>
+
+    <div class="journal-grid">
+      <section class="panel timeline-card" aria-labelledby="timeline-heading">
+        <div class="panel-heading">
+          <span class="panel-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="1.35"/><circle cx="6" cy="12" r="1.35"/><circle cx="6" cy="18" r="1.35"/><path d="M11 6h8m-8 6h8m-8 6h8"/></svg>
+          </span>
+          <h2 id="timeline-heading">时间线</h2>
+          <span class="event-count" id="event-count"></span>
+        </div>
+        <div class="timeline-controls">
+          <button type="button" class="icon-button" id="previous-day" aria-label="前一天">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14.5 6-6 6 6 6"/></svg>
+          </button>
+          <label for="journal-date" class="visually-hidden">日志日期</label>
+          <input type="date" id="journal-date" required>
+          <button type="button" class="icon-button" id="next-day" aria-label="后一天">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9.5 6 6 6-6 6"/></svg>
+          </button>
+          <button type="button" class="text-button" id="today-button">今天</button>
+        </div>
+        <ol class="timeline-list" id="timeline-list" hidden></ol>
+        <div class="empty-timeline" id="empty-timeline">
+          <span class="empty-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3.5h8l3 3V19a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 19V5a1.5 1.5 0 0 1 1.5-1.5H8Z"/><path d="M15 3.5V8h4m-9 3.5h4m-4 4h4"/></svg>
+          </span>
+          <strong>这一天还没有事项</strong>
+          <p id="empty-hint">开始记录后，事项会按时间显示在这里。</p>
+        </div>
+      </section>
+
+      <section class="panel notes-card" aria-labelledby="notes-heading">
+        <div class="panel-heading">
+          <span class="panel-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3.5" width="14" height="17" rx="2"/><path d="M9 8.5h6m-6 4h6m-6 4h3"/></svg>
+          </span>
+          <h2 id="notes-heading">每日记事</h2>
+          <span class="note-date" id="note-date"></span>
+        </div>
+        <label for="day-notes" class="visually-hidden">所选日期的笔记</label>
+        <textarea id="day-notes" placeholder="写下想法、待办，或今天值得记住的一刻……" spellcheck="false"></textarea>
+        <div class="note-footer">
+          <span id="note-state" role="status">自动保存</span>
+          <span id="note-count">0 字</span>
+        </div>
+      </section>
+    </div>
+    <noscript><p class="form-message">请启用 JavaScript 后使用日刻。</p></noscript>
+  </main>
+
+  <footer class="wrap footer">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v2"/></svg>
+    <span class="storage-status" id="storage-status" role="status">事项和记事保存在当前浏览器中</span>
+  </footer>
+</body>
+</html>
