@@ -12,9 +12,23 @@ namespace DayClock
         public JournalEntry()
         {
             start = long.MinValue;
+            subevents = new List<JournalSubevent>();
         }
 
         public int id { get; set; }
+        public string title { get; set; }
+        public long start { get; set; }
+        public long? end { get; set; }
+        public List<JournalSubevent> subevents { get; set; }
+    }
+
+    public sealed class JournalSubevent
+    {
+        public JournalSubevent()
+        {
+            start = long.MinValue;
+        }
+
         public string title { get; set; }
         public long start { get; set; }
         public long? end { get; set; }
@@ -30,6 +44,11 @@ namespace DayClock
 
     internal sealed class JournalRow
     {
+        public JournalRow()
+        {
+            Subevents = new List<JournalRow>();
+        }
+
         public string Title { get; set; }
         public long Start { get; set; }
         public long End { get; set; }
@@ -37,6 +56,7 @@ namespace DayClock
         public long Duration { get { return End - Start; } }
         public bool ContinuesFromPreviousDay { get; set; }
         public bool ContinuesIntoNextDay { get; set; }
+        public List<JournalRow> Subevents { get; private set; }
     }
 
     internal static class Journal
@@ -113,12 +133,56 @@ namespace DayClock
                 throw new InvalidOperationException("当前没有正在记录的事项。");
             }
 
-            long end = Math.Max(state.active.start, now);
+            long end = Math.Max(LatestPoint(state.active), now);
+            JournalSubevent activeSubevent = ActiveSubevent(state);
+            List<JournalSubevent> subevents = activeSubevent == null
+                ? state.active.subevents
+                : EndSubevent(state.active, activeSubevent, end);
             var entries = new List<JournalEntry>(state.entries)
             {
-                new JournalEntry { id = state.active.id, title = state.active.title, start = state.active.start, end = end },
+                CopyEntry(state.active, subevents, end),
             };
             return new JournalState { entries = entries, notes = state.notes, pendingStart = end };
+        }
+
+        public static JournalSubevent ActiveSubevent(JournalState state)
+        {
+            if (state.active == null) return null;
+            JournalSubevent last = LastSubevent(state.active);
+            return last != null && !last.end.HasValue ? last : null;
+        }
+
+        public static JournalState StartSubevent(JournalState state, string title, long now)
+        {
+            if (state.active == null)
+            {
+                throw new InvalidOperationException("请先开始一件事项。");
+            }
+            if (ActiveSubevent(state) != null)
+            {
+                throw new InvalidOperationException("请先结束正在记录的小事件。");
+            }
+            if (string.IsNullOrWhiteSpace(title))
+            {
+                throw new ArgumentException("请输入小事件名称。");
+            }
+
+            var subevents = new List<JournalSubevent>(state.active.subevents)
+            {
+                new JournalSubevent { title = title.Trim(), start = Math.Max(LatestPoint(state.active), now) },
+            };
+            return UpdateSubevents(state, subevents);
+        }
+
+        public static JournalState StopSubevent(JournalState state, long now)
+        {
+            JournalSubevent subevent = ActiveSubevent(state);
+            if (subevent == null)
+            {
+                throw new InvalidOperationException("当前没有正在记录的小事件。");
+            }
+
+            return UpdateSubevents(state, EndSubevent(state.active, subevent, Math.Max(subevent.start, now)));
         }
 
         public static List<JournalRow> Timeline(JournalState state, DateTime localDate, long now)
@@ -128,12 +192,12 @@ namespace DayClock
             var rows = new List<JournalRow>();
             foreach (JournalEntry entry in state.entries)
             {
-                JournalRow row = Clip(entry, dayStart, dayEnd, now);
+                JournalRow row = ClipEntry(entry, dayStart, dayEnd, now);
                 if (row != null) rows.Add(row);
             }
             if (state.active != null)
             {
-                JournalRow row = Clip(state.active, dayStart, dayEnd, now);
+                JournalRow row = ClipEntry(state.active, dayStart, dayEnd, now);
                 if (row != null) rows.Add(row);
             }
             return rows;
@@ -181,20 +245,71 @@ namespace DayClock
             return date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         }
 
-        private static JournalRow Clip(JournalEntry entry, long dayStart, long dayEnd, long now)
+        private static JournalSubevent LastSubevent(JournalEntry entry)
         {
-            bool ongoing = !entry.end.HasValue;
-            long actualEnd = entry.end ?? Math.Max(entry.start, now);
-            if (entry.start >= dayEnd || actualEnd < dayStart) return null;
-            if (!ongoing && actualEnd == dayStart && entry.start < dayStart) return null;
+            int count = entry.subevents.Count;
+            return count == 0 ? null : entry.subevents[count - 1];
+        }
+
+        private static long LatestPoint(JournalEntry entry)
+        {
+            JournalSubevent last = LastSubevent(entry);
+            return last == null ? entry.start : last.end ?? last.start;
+        }
+
+        private static List<JournalSubevent> EndSubevent(JournalEntry entry, JournalSubevent subevent, long end)
+        {
+            var subevents = new List<JournalSubevent>(entry.subevents);
+            subevents[subevents.Count - 1] = new JournalSubevent { title = subevent.title, start = subevent.start, end = end };
+            return subevents;
+        }
+
+        private static JournalState UpdateSubevents(JournalState state, List<JournalSubevent> subevents)
+        {
+            return new JournalState
+            {
+                entries = state.entries,
+                active = CopyEntry(state.active, subevents, null),
+                notes = state.notes,
+            };
+        }
+
+        private static JournalEntry CopyEntry(JournalEntry entry, List<JournalSubevent> subevents, long? end)
+        {
+            return new JournalEntry { id = entry.id, title = entry.title, start = entry.start, end = end, subevents = subevents };
+        }
+
+        private static JournalRow ClipEntry(JournalEntry entry, long dayStart, long dayEnd, long now)
+        {
+            long effectiveNow = Math.Max(LatestPoint(entry), now);
+            JournalSubevent last = LastSubevent(entry);
+            // An instantaneous child at midnight still needs its parent row on that date.
+            bool showClosingBoundary = last != null && last.start == dayStart;
+            JournalRow row = Clip(entry.title, entry.start, entry.end, dayStart, dayEnd, effectiveNow, showClosingBoundary);
+            if (row == null) return null;
+
+            foreach (JournalSubevent child in entry.subevents)
+            {
+                JournalRow clipped = Clip(child.title, child.start, child.end, dayStart, dayEnd, effectiveNow);
+                if (clipped != null) row.Subevents.Add(clipped);
+            }
+            return row;
+        }
+
+        private static JournalRow Clip(string title, long start, long? end, long dayStart, long dayEnd, long now, bool showClosingBoundary = false)
+        {
+            bool ongoing = !end.HasValue;
+            long actualEnd = end ?? Math.Max(start, now);
+            if (start >= dayEnd || actualEnd < dayStart) return null;
+            if (!ongoing && actualEnd == dayStart && start < dayStart && !showClosingBoundary) return null;
 
             return new JournalRow
             {
-                Title = entry.title,
-                Start = Math.Max(entry.start, dayStart),
+                Title = title,
+                Start = Math.Max(start, dayStart),
                 End = Math.Min(actualEnd, dayEnd),
                 Active = ongoing && actualEnd < dayEnd,
-                ContinuesFromPreviousDay = entry.start < dayStart,
+                ContinuesFromPreviousDay = start < dayStart,
                 ContinuesIntoNextDay = actualEnd >= dayEnd,
             };
         }
@@ -358,7 +473,34 @@ namespace DayClock
 
         private static bool IsValidEntry(JournalEntry entry, int id, long since)
         {
-            return entry != null && entry.id == id && !string.IsNullOrWhiteSpace(entry.title) && Journal.IsTimestamp(entry.start) && entry.start >= since;
+            if (entry == null || entry.id != id || string.IsNullOrWhiteSpace(entry.title) ||
+                !Journal.IsTimestamp(entry.start) || entry.start < since || entry.subevents == null)
+            {
+                return false;
+            }
+
+            long childStartFloor = entry.start;
+            for (int index = 0; index < entry.subevents.Count; index++)
+            {
+                JournalSubevent child = entry.subevents[index];
+                if (child == null || string.IsNullOrWhiteSpace(child.title) ||
+                    !Journal.IsTimestamp(child.start) || child.start < childStartFloor)
+                {
+                    return false;
+                }
+                if (!child.end.HasValue)
+                {
+                    return !entry.end.HasValue && index == entry.subevents.Count - 1;
+                }
+
+                long childEnd = child.end.Value;
+                if (!Journal.IsTimestamp(childEnd) || childEnd < child.start || childEnd > entry.end)
+                {
+                    return false;
+                }
+                childStartFloor = childEnd;
+            }
+            return true;
         }
     }
 }

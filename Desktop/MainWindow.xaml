@@ -128,6 +128,12 @@
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsSubevent}" Value="True">
+                    <Setter Property="Padding" Value="5,5" />
+                    <Setter Property="AutomationProperties.ItemType" Value="小事件" />
+                </DataTrigger>
+            </Style.Triggers>
         </Style>
     </Window.Resources>
 
@@ -203,7 +209,8 @@
                 </DockPanel>
 
                 <StackPanel Grid.Row="1" VerticalAlignment="Center" Margin="0,9,0,0">
-                    <TextBlock x:Name="CurrentHeading" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap"
+                    <TextBlock x:Name="CurrentHeading" FontSize="18" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                               ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
                                Visibility="Collapsed" Margin="0,0,0,3" />
                     <TextBlock x:Name="ActiveElapsed" FontFamily="Consolas" FontSize="32" FontWeight="Bold"
                                Foreground="{StaticResource Accent}" Visibility="Collapsed" Margin="0,0,0,6" />
@@ -236,6 +243,60 @@
 
                     <Button x:Name="ActionButton" Content="开始事项" Margin="0,10,0,0" Style="{StaticResource PrimaryButton}"
                             ToolTip="结束事项时会记下下一件事的开始时间。" />
+
+                    <Border x:Name="SubeventArea" Visibility="Collapsed" Margin="0,9,0,0" Padding="8"
+                            Background="#F8F7FF" BorderBrush="#EAE7F9" BorderThickness="1" CornerRadius="8">
+                        <Grid>
+                            <Button x:Name="InsertSubeventButton" Content="插入小事件" VerticalAlignment="Top" Panel.ZIndex="1">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource QuietButton}">
+                                        <Setter Property="HorizontalAlignment" Value="Left" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Visibility, ElementName=SubeventForm}" Value="Visible">
+                                                <Setter Property="HorizontalAlignment" Value="Right" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+
+                            <Grid x:Name="SubeventForm" Visibility="Collapsed">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="32" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <Label Content="小事件名称" Padding="1,0,0,0" VerticalAlignment="Center"
+                                       Style="{StaticResource FieldLabel}" Target="{Binding ElementName=SubeventName}" />
+                                <Grid Grid.Row="1" Margin="0,5,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="7" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="SubeventName" Style="{StaticResource Field}" MaxLength="80"
+                                             AutomationProperties.Name="小事件名称" />
+                                    <Button x:Name="StartSubeventButton" Grid.Column="2" Content="开始小事件" Style="{StaticResource QuietButton}" />
+                                </Grid>
+                            </Grid>
+
+                            <Grid x:Name="ActiveSubeventPanel" Visibility="Collapsed">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="7" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock x:Name="ActiveSubeventTitle" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                                               ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                                    <TextBlock x:Name="ActiveSubeventElapsed" FontFamily="Consolas" FontSize="18"
+                                               Foreground="{StaticResource Accent}" AutomationProperties.HelpText="小事件已用时间" />
+                                </StackPanel>
+                                <Button x:Name="StopSubeventButton" Grid.Column="2" Content="结束小事件" VerticalAlignment="Center"
+                                        Style="{StaticResource QuietButton}" />
+                            </Grid>
+                        </Grid>
+                    </Border>
+
                     <Button x:Name="BackdateButton" Content="补录开始时间…" HorizontalAlignment="Left" Margin="0,8,0,0"
                             Style="{StaticResource QuietButton}" />
                     <TextBlock x:Name="ActivityError" Visibility="Collapsed" Foreground="{StaticResource ErrorInk}"
@@ -272,13 +333,13 @@
                          ItemContainerStyle="{StaticResource TimelineItem}" AutomationProperties.Name="所选日期的时间线">
                     <ListBox.ItemTemplate>
                         <DataTemplate>
-                            <Grid>
+                            <Grid x:Name="TimelineRow">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="15" />
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <Ellipse Width="6" Height="6" Margin="0,7,0,0" HorizontalAlignment="Left" VerticalAlignment="Top">
+                                <Ellipse x:Name="TimelineMarker" Width="6" Height="6" Margin="0,7,0,0" HorizontalAlignment="Left" VerticalAlignment="Top">
                                     <Ellipse.Style>
                                         <Style TargetType="Ellipse">
                                             <Setter Property="Fill" Value="#A5AFC3" />
@@ -291,12 +352,20 @@
                                     </Ellipse.Style>
                                 </Ellipse>
                                 <StackPanel Grid.Column="1" Margin="0,0,8,0">
-                                    <TextBlock Text="{Binding Title}" Foreground="{StaticResource Ink}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="TimelineTitle" Text="{Binding Title}" Foreground="{StaticResource Ink}" FontWeight="SemiBold" TextWrapping="Wrap" />
                                     <TextBlock Text="{Binding Time}" Foreground="{StaticResource SubtleInk}" FontSize="13" Margin="0,4,0,0" />
                                 </StackPanel>
                                 <TextBlock Grid.Column="2" Text="{Binding Duration}" Foreground="{StaticResource SubtleInk}"
                                            FontSize="13" Margin="0,1,4,0" />
                             </Grid>
+                            <DataTemplate.Triggers>
+                                <DataTrigger Binding="{Binding IsSubevent}" Value="True">
+                                    <Setter TargetName="TimelineRow" Property="Margin" Value="18,0,0,0" />
+                                    <Setter TargetName="TimelineMarker" Property="Width" Value="4" />
+                                    <Setter TargetName="TimelineMarker" Property="Height" Value="4" />
+                                    <Setter TargetName="TimelineTitle" Property="FontWeight" Value="Normal" />
+                                </DataTrigger>
+                            </DataTemplate.Triggers>
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>

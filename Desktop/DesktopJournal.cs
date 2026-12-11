@@ -23,18 +23,19 @@ namespace DayClock
         private readonly DatePicker journalDate;
         private readonly DatePicker firstDate;
         private readonly TextBox activityName;
+        private readonly TextBox subeventName;
         private readonly TextBox firstTime;
         private readonly TextBox notes;
         private readonly DispatcherTimer timer;
+        private readonly List<TimelineItem> liveItems = new List<TimelineItem>();
         private JournalState state;
         private DateTime today;
         private DateTime selectedDay;
-        private TimelineItem liveItem;
-        private long liveStart;
         private bool settingDate;
         private bool settingNote;
         private bool notesDirty;
         private bool backdating;
+        private bool insertingSubevent;
         private bool exiting;
         private WindowState restoredState = WindowState.Normal;
 
@@ -49,6 +50,7 @@ namespace DayClock
             journalDate = Control<DatePicker>("JournalDate");
             firstDate = Control<DatePicker>("FirstDate");
             activityName = Control<TextBox>("ActivityName");
+            subeventName = Control<TextBox>("SubeventName");
             firstTime = Control<TextBox>("FirstTime");
             notes = Control<TextBox>("NotesBox");
             journalDate.DisplayDateStart = EarliestDay;
@@ -66,6 +68,16 @@ namespace DayClock
             firstDate.SelectedDateChanged += delegate { SetActivityError(null); };
             firstTime.TextChanged += delegate { SetActivityError(null); };
             Control<Button>("BackdateButton").Click += delegate { ToggleBackdating(); };
+            Control<Button>("InsertSubeventButton").Click += delegate { ToggleSubeventForm(); };
+            Control<Button>("StartSubeventButton").Click += delegate { ChangeSubevent(false); };
+            Control<Button>("StopSubeventButton").Click += delegate { ChangeSubevent(true); };
+            subeventName.TextChanged += delegate { SetActivityError(null); };
+            subeventName.PreviewKeyDown += delegate(object sender, KeyEventArgs e)
+            {
+                if (e.Key != Key.Enter) return;
+                e.Handled = true;
+                ChangeSubevent(false);
+            };
 
             Control<Button>("PreviousDayButton").Click += delegate { SelectDay(selectedDay.AddDays(-1)); };
             Control<Button>("NextDayButton").Click += delegate { SelectDay(selectedDay.AddDays(1)); };
@@ -205,38 +217,66 @@ namespace DayClock
 
         private void ChangeActivity()
         {
-            SetActivityError(null);
-            if (!SaveNote()) return;
-
-            var now = Journal.Now();
             var ending = state.active != null;
-            JournalState changed;
+            if (!ApplyActivityChange(now => ending ? Journal.Stop(state, now) : Journal.Start(state, activityName.Text, now, BackdatedStart()))) return;
+
+            activityName.Clear();
+            subeventName.Clear();
+            backdating = false;
+            insertingSubevent = false;
+            RenderChangeToday();
+            if (ending) activityName.Focus();
+            else ActionButton.Focus();
+        }
+
+        private void ToggleSubeventForm()
+        {
+            insertingSubevent = !insertingSubevent;
+            SetActivityError(null);
+            RenderActivity();
+            if (insertingSubevent) subeventName.Focus();
+            else subeventName.Clear();
+        }
+
+        private void ChangeSubevent(bool ending)
+        {
+            if (!ApplyActivityChange(now => ending ? Journal.StopSubevent(state, now) : Journal.StartSubevent(state, subeventName.Text, now))) return;
+
+            subeventName.Clear();
+            insertingSubevent = false;
+            RenderChangeToday();
+            Control<Button>(ending ? "InsertSubeventButton" : "StopSubeventButton").Focus();
+        }
+
+        private bool ApplyActivityChange(Func<long, JournalState> transition)
+        {
+            SetActivityError(null);
+            if (!SaveNote()) return false;
+
             try
             {
-                changed = ending ? Journal.Stop(state, now) : Journal.Start(state, activityName.Text, now, BackdatedStart());
+                return Save(transition(Journal.Now()));
             }
             catch (ArgumentException error)
             {
                 SetActivityError(error.Message);
-                return;
+                return false;
             }
             catch (InvalidOperationException error)
             {
                 SetActivityError(error.Message);
-                return;
+                return false;
             }
+        }
 
-            if (!Save(changed)) return;
-            activityName.Clear();
-            backdating = false;
+        private void RenderChangeToday()
+        {
             today = DateTime.Today;
             selectedDay = today;
             firstDate.DisplayDateEnd = today;
             RenderActivity();
             RenderDay();
             UpdateClock();
-            if (ending) activityName.Focus();
-            else ActionButton.Focus();
         }
 
         private void RenderActivity()
@@ -247,10 +287,18 @@ namespace DayClock
             Show("BackdateButton", canBackdate);
             Show("BackdatePanel", canBackdate && backdating);
             Control<Button>("BackdateButton").Content = backdating ? "取消补记" : "补记开始时间";
-            ActionButton.Content = active == null ? "开始事项" : "结束事项";
+            var subevent = Journal.ActiveSubevent(state);
+            ActionButton.Content = active == null ? "开始事项" : subevent == null ? "结束事项" : "结束事项和小事件";
             Control<TextBlock>("CurrentHeading").Text = active == null ? "" : active.title;
             Show("CurrentHeading", active != null);
             Show("ActiveElapsed", active != null);
+
+            Show("SubeventArea", active != null);
+            Show("InsertSubeventButton", subevent == null);
+            Control<Button>("InsertSubeventButton").Content = insertingSubevent ? "取消插入" : "插入小事件";
+            Show("SubeventForm", active != null && subevent == null && insertingSubevent);
+            Show("ActiveSubeventPanel", subevent != null);
+            SetText("ActiveSubeventTitle", subevent == null ? "" : subevent.title);
 
             var pendingStart = state.pendingStart;
             Show("BoundaryLabel", pendingStart.HasValue);
@@ -297,24 +345,28 @@ namespace DayClock
 
         private void RenderTimeline()
         {
-            liveItem = null;
+            liveItems.Clear();
             var items = new List<TimelineItem>();
             foreach (var row in Journal.Timeline(state, selectedDay, Journal.Now()))
             {
-                var start = row.ContinuesFromPreviousDay ? "00:00" : Journal.ToLocal(row.Start).ToString("HH:mm:ss");
-                var end = row.Active ? "进行中" :
-                    Journal.ToLocal(row.End).Date == selectedDay ? Journal.ToLocal(row.End).ToString("HH:mm:ss") : "24:00";
-                var item = new TimelineItem(row.Title, start + " – " + end, FormatDuration(row.Duration), row.Active);
-                items.Add(item);
-                if (row.Active)
+                AddTimelineItem(items, row, false);
+                foreach (var subevent in row.Subevents)
                 {
-                    liveItem = item;
-                    liveStart = row.Start;
+                    AddTimelineItem(items, subevent, true);
                 }
             }
             Control<ListBox>("TimelineList").ItemsSource = items;
             Show("TimelineList", items.Count > 0);
             Show("TimelineEmpty", items.Count == 0);
+        }
+
+        private void AddTimelineItem(List<TimelineItem> items, JournalRow row, bool isSubevent)
+        {
+            var start = row.ContinuesFromPreviousDay ? "00:00" : Journal.ToLocal(row.Start).ToString("HH:mm:ss");
+            var end = row.Active ? "进行中" : row.ContinuesIntoNextDay ? "24:00" : Journal.ToLocal(row.End).ToString("HH:mm:ss");
+            var item = new TimelineItem(row, start + " – " + end, FormatDuration(row.Duration), isSubevent);
+            items.Add(item);
+            if (item.IsActive) liveItems.Add(item);
         }
 
         private void UpdateClock()
@@ -347,7 +399,9 @@ namespace DayClock
             if (AutomationProperties.GetName(clockLabel) != accessibleTime) AutomationProperties.SetName(clockLabel, accessibleTime);
             Control<RotateTransform>("ClockHand").Angle = clock.TimeOfDay.TotalHours * 15;
             if (state.active != null) SetText("ActiveElapsed", FormatElapsed(now - state.active.start));
-            if (liveItem != null) liveItem.Duration = FormatDuration(now - liveStart);
+            var subevent = Journal.ActiveSubevent(state);
+            if (subevent != null) SetText("ActiveSubeventElapsed", FormatElapsed(now - subevent.start));
+            foreach (var item in liveItems) item.Duration = FormatDuration(now - item.Start);
         }
 
         private bool SaveNote()
@@ -454,17 +508,21 @@ namespace DayClock
     {
         private string duration;
 
-        public TimelineItem(string title, string time, string duration, bool isActive)
+        internal TimelineItem(JournalRow row, string time, string duration, bool isSubevent)
         {
-            Title = title;
+            Title = row.Title;
+            Start = row.Start;
             Time = time;
             this.duration = duration;
-            IsActive = isActive;
+            IsActive = row.Active;
+            IsSubevent = isSubevent;
         }
 
+        internal long Start { get; private set; }
         public string Title { get; private set; }
         public string Time { get; private set; }
         public bool IsActive { get; private set; }
+        public bool IsSubevent { get; private set; }
         public string Duration
         {
             get { return duration; }
